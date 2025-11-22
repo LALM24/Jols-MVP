@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  SafeAreaView,
   ScrollView,
   TextInput,
   TouchableOpacity,
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useOnboarding } from '../../context/OnboardingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -18,11 +18,13 @@ import ProgressDots from '../../components/ProgressDots';
 
 const AgeVerificationScreen = ({ navigation }) => {
   const { onboardingData, updateOnboardingData, saveOnboardingData } = useOnboarding();
-  const { user, refreshProfileStatus } = useAuth();
-  const [age, setAge] = useState(onboardingData.age?.toString() || '');
+  const { user, refreshProfileStatus, markAgeVerified } = useAuth();
+  const [age, setAge] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const ageNum = parseInt(age, 10);
+  console.log('AgeVerificationScreen rendered, age state:', age, 'type:', typeof age);
+
+  const ageNum = age && age.length > 0 ? parseInt(age, 10) : NaN;
   const isValidAge = !isNaN(ageNum) && ageNum >= 18 && ageNum <= 120;
 
   const handleComplete = async () => {
@@ -36,25 +38,24 @@ const AgeVerificationScreen = ({ navigation }) => {
     updateOnboardingData('age', ageNum);
     console.log('Age data updated:', ageNum);
 
-    const { success, error } = await saveOnboardingData();
+    const { success, error } = await saveOnboardingData(ageNum);
     console.log('Save onboarding data result:', { success, error });
 
     if (success) {
       setSaving(false);
-      console.log('Onboarding saved successfully, refreshing profile status...');
+      console.log('Onboarding data saved, marking age as verified...');
 
-      // Refresh profile status to trigger navigation to main app
-      await refreshProfileStatus();
-      console.log('Profile status refreshed');
+      // Mark age as verified - this will trigger navigation to main app
+      markAgeVerified();
+      console.log('Age marked as verified');
 
-      Alert.alert('Success', 'Profile complete! 🎉', [
+      // Show success message
+      Alert.alert('Welcome!', 'You can now access the full app! 🎉', [
         {
-          text: 'OK',
+          text: 'Let\'s go!',
           onPress: () => {
-            console.log('User pressed OK on success alert');
-            // Profile completion status has been refreshed
-            // App.js will now detect profileComplete = true
-            // and automatically render MainNavigator
+            console.log('User acknowledged success');
+            // Navigation will automatically change when ageVerified updates
           },
         },
       ]);
@@ -74,10 +75,13 @@ const AgeVerificationScreen = ({ navigation }) => {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        scrollEnabled={true}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleBack}>
+          <TouchableOpacity onPress={handleBack} activeOpacity={0.7}>
             <Ionicons name="chevron-back" size={24} color={COLORS.text} />
           </TouchableOpacity>
           <Text style={styles.progress}>4 of 4</Text>
@@ -97,14 +101,45 @@ const AgeVerificationScreen = ({ navigation }) => {
         {/* Age Input */}
         <View style={styles.inputSection}>
           <Text style={styles.label}>Your age</Text>
+
+          {/* Age Display and Controls */}
+          <View style={styles.ageControlsContainer}>
+            <TouchableOpacity
+              style={styles.ageButton}
+              onPress={() => {
+                const newAge = Math.max(1, parseInt(age || '18') - 1);
+                setAge(newAge.toString());
+              }}
+            >
+              <Text style={styles.ageButtonText}>−</Text>
+            </TouchableOpacity>
+
+            <View style={styles.ageDisplayContainer}>
+              <Text style={styles.ageDisplayText}>{age || '18'}</Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.ageButton}
+              onPress={() => {
+                const newAge = Math.min(120, parseInt(age || '18') + 1);
+                setAge(newAge.toString());
+              }}
+            >
+              <Text style={styles.ageButtonText}>+</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Optional: Fallback text input hidden behind (try if needed) */}
           <TextInput
-            style={styles.ageInput}
+            ref={input => {
+              // Keep reference but don't focus by default
+            }}
             placeholder="18"
-            placeholderTextColor={COLORS.textLight}
-            keyboardType="numeric"
+            keyboardType="number-pad"
             maxLength={3}
             value={age}
             onChangeText={setAge}
+            style={styles.hiddenAgeInput}
             editable={true}
           />
 
@@ -129,10 +164,12 @@ const AgeVerificationScreen = ({ navigation }) => {
             color={COLORS.primary}
             style={styles.shieldIcon}
           />
-          <Text style={styles.legalText}>
-            Jols is for adults 18+. By continuing, you confirm you meet the age
-            requirement.
-          </Text>
+          <View style={styles.legalTextContainer}>
+            <Text style={styles.legalText}>
+              Jols is for adults 18+. By continuing, you confirm you meet the age
+              requirement.
+            </Text>
+          </View>
         </View>
 
         {/* Progress Dots */}
@@ -201,17 +238,43 @@ const styles = {
     color: COLORS.text,
     marginBottom: 16,
   },
-  ageInput: {
-    width: 100,
+  ageControlsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    marginVertical: 16,
+  },
+  ageButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  ageButtonText: {
+    fontSize: 32,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  ageDisplayContainer: {
+    width: 90,
     height: 70,
     borderWidth: 2,
-    borderColor: COLORS.border,
+    borderColor: COLORS.primary,
     borderRadius: 12,
+    backgroundColor: COLORS.background,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  ageDisplayText: {
     fontSize: 48,
     fontWeight: '700',
-    textAlign: 'center',
     color: COLORS.text,
-    backgroundColor: COLORS.background,
+  },
+  hiddenAgeInput: {
+    display: 'none',
   },
   validationText: {
     fontSize: 14,
@@ -224,15 +287,21 @@ const styles = {
     borderRadius: 8,
     flexDirection: 'row',
     marginBottom: 40,
+    alignItems: 'flex-start',
+    width: '100%',
   },
   shieldIcon: {
     marginRight: 12,
     marginTop: 2,
+    flexShrink: 0,
+  },
+  legalTextContainer: {
+    flex: 1,
+    width: 0,
   },
   legalText: {
     fontSize: 12,
     color: COLORS.textSecondary,
-    flex: 1,
     lineHeight: 18,
   },
   progressContainer: {

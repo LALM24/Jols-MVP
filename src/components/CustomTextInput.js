@@ -61,8 +61,9 @@ const CustomTextInput = ({
           borderColor: error ? COLORS.error : isFocused ? COLORS.primary : COLORS.border,
           borderRadius: 12,
           paddingHorizontal: 16,
-          paddingVertical: 12,
-          minHeight: 56,
+          paddingVertical: 8,
+          minHeight: 48,
+          justifyContent: 'center',
         }}
       >
         {icon && (
@@ -80,9 +81,10 @@ const CustomTextInput = ({
               flex: 1,
               fontSize: 16,
               color: COLORS.text,
-              paddingVertical: 4,
+              padding: 0,
+              margin: 0,
             },
-            multiline && { minHeight: 100, textAlignVertical: 'top' },
+            multiline && { minHeight: 100, textAlignVertical: 'top', paddingVertical: 8, paddingHorizontal: 0 },
             style,
           ]}
           placeholder={placeholder}

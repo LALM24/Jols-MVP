@@ -49,15 +49,19 @@ export const OnboardingProvider = ({ children }) => {
 
   // Compress and upload profile picture
   const uploadProfilePicture = useCallback(async (imageUri) => {
-    console.log('Starting image upload for user:', user?.id);
+    console.log('=== UPLOAD START ===');
+    console.log('User object:', user);
+    console.log('User ID:', user?.id);
+    console.log('User email:', user?.email);
 
     if (!user) {
       console.error('No user found');
       return { url: null, error: 'User not authenticated' };
     }
 
+    setUploading(true);
+
     try {
-      setUploading(true);
       console.log('Compressing image...');
 
       // Compress image
@@ -68,92 +72,135 @@ export const OnboardingProvider = ({ children }) => {
       );
       console.log('Image compressed:', compressedImage.uri);
 
-      // Read the compressed image file as base64
+      // Read file as base64
       console.log('Reading file as base64...');
-      const base64 = await FileSystem.readAsStringAsync(compressedImage.uri, {
-        encoding: 'base64',
+      const base64Content = await FileSystem.readAsStringAsync(compressedImage.uri, {
+        encoding: FileSystem.EncodingType.Base64,
       });
-      console.log('Base64 length:', base64.length);
+      console.log('File read successfully, size (base64):', base64Content.length);
 
-      // Convert base64 to binary for size check
-      const binarySize = base64.length * 0.75; // Approximate binary size from base64
-      console.log('Binary size estimate:', binarySize);
-
-      // Check file size (max 500KB)
-      if (binarySize > 500000) {
+      // Check file size (max 5MB for Supabase)
+      const estimatedSize = base64Content.length * 0.75;
+      console.log('Estimated binary size:', estimatedSize);
+      if (estimatedSize > 5000000) {
         setUploading(false);
         return { url: null, error: 'Image too large. Please choose a smaller image.' };
       }
 
-      // Generate filename
-      const filename = `${user.id}_${Date.now()}.jpg`;
-      console.log('Uploading to storage:', filename);
+      // Generate filename with user ID for better organization
+      const filename = `${user.id}/${Date.now()}_${Math.random().toString(36).substring(7)}.jpg`;
+      console.log('Generated filename:', filename);
 
-      // Upload to Supabase Storage
-      const userClient = supabaseAdmin || supabase;
+      let uploadedData, uploadError;
 
-      const { error: uploadError } = await userClient.storage
-        .from('profile-pics')
-        .upload(filename, decode(base64), {
-          cacheControl: '3600',
-          upsert: true,
-          contentType: 'image/jpeg',
-        });
+      try {
+        console.log('Converting base64 to binary for upload...');
 
-      if (uploadError) {
-        console.error('Upload error:', uploadError);
-        setUploading(false);
-        return { url: null, error: 'Failed to upload image. Please try again.' };
+        // Decode base64 to binary (as string first)
+        const binaryString = atob(base64Content);
+
+        // Convert to Uint8Array
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        console.log('Uploading binary data to bucket: profile-pics, file:', filename);
+
+        // Use fetch API directly for more reliable uploads in React Native
+        const { data: sessionData } = await supabase.auth.getSession();
+        const authToken = sessionData?.session?.access_token;
+
+        if (!authToken) {
+          throw new Error('No authentication token available');
+        }
+
+        const response = await fetch(
+          `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/profile-pics/${filename}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'image/jpeg',
+              'Authorization': `Bearer ${authToken}`,
+              'x-upsert': 'true',
+            },
+            body: bytes,
+          }
+        );
+
+        console.log('Fetch upload response status:', response.status);
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Upload failed with status ${response.status}: ${errorText}`);
+        }
+
+        uploadedData = await response.json();
+        uploadError = null;
+        console.log('Upload response:', { uploadedData, uploadError, hasData: !!uploadedData });
+      } catch (err) {
+        console.error('Upload attempt failed:', err);
+        console.error('Upload error type:', err.constructor.name);
+        console.error('Upload error message:', err.message);
+        uploadError = err;
       }
 
-      console.log('Upload successful, getting public URL...');
+      if (uploadError) {
+        console.error('Upload failed with error:', uploadError);
+        console.error('Upload error message:', uploadError.message);
+        console.error('Upload error code:', uploadError.code);
+        setUploading(false);
+
+        // Provide more specific error messages
+        let userMessage = uploadError.message || 'Failed to upload image';
+        if (userMessage.includes('not found')) {
+          userMessage = 'Storage bucket not found. Please contact support.';
+        } else if (userMessage.includes('unauthorized') || userMessage.includes('permission')) {
+          userMessage = 'Permission denied. Please try again.';
+        } else if (userMessage.includes('network') || userMessage.includes('timeout')) {
+          userMessage = 'Network error. Please check your connection and try again.';
+        } else if (userMessage.includes('bucket')) {
+          userMessage = 'Storage service unavailable. Please try again.';
+        }
+
+        return { url: null, error: userMessage };
+      }
+
+      console.log('Upload successful:', uploadedData);
+
       // Get public URL
-      const { data } = userClient.storage
+      const { data: urlData } = supabase.storage
         .from('profile-pics')
         .getPublicUrl(filename);
 
-      if (!data?.publicUrl) {
+      console.log('Public URL:', urlData?.publicUrl);
+
+      if (!urlData?.publicUrl) {
         console.error('No public URL returned');
         setUploading(false);
         return { url: null, error: 'Failed to get image URL' };
       }
 
-      console.log('Image upload complete:', data.publicUrl);
+      console.log('Upload complete, returning URL');
       setUploading(false);
-      return { url: data.publicUrl, error: null };
+      return { url: urlData.publicUrl, error: null };
     } catch (error) {
-      console.error('Image upload error:', error);
-      console.error('Error message:', error?.message);
+      console.error('Upload error:', error?.message);
       console.error('Error stack:', error?.stack);
+      console.error('Full error:', error);
       setUploading(false);
-      return { url: null, error: 'Failed to upload image. Please try again.' };
+
+      let errorMsg = error?.message || 'Unknown error';
+      if (errorMsg.includes('network') || errorMsg.includes('fetch')) {
+        errorMsg = 'Network error. Please check your internet connection.';
+      }
+
+      return { url: null, error: `Upload failed: ${errorMsg}` };
     }
   }, [user]);
 
-  // Helper function to decode base64 to binary
-  const decode = (base64String) => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    let result = new Uint8Array(Math.floor((base64String.length * 3) / 4));
-    let i = 0, j = 0;
-
-    for (; i < base64String.length; i += 4) {
-      const a = chars.indexOf(base64String.charAt(i));
-      const b = chars.indexOf(base64String.charAt(i + 1));
-      const c = chars.indexOf(base64String.charAt(i + 2));
-      const d = chars.indexOf(base64String.charAt(i + 3));
-
-      const bitmap = (a << 18) | (b << 12) | (c << 6) | d;
-
-      result[j++] = (bitmap >> 16) & 255;
-      if (c !== 64) result[j++] = (bitmap >> 8) & 255;
-      if (d !== 64) result[j++] = bitmap & 255;
-    }
-
-    return result.slice(0, j);
-  };
-
-  // Save all onboarding data to Supabase
-  const saveOnboardingData = useCallback(async () => {
+  // Save all onboarding data directly to database
+  const saveOnboardingData = useCallback(async (ageOverride = null) => {
     if (!user) {
       return { success: false, error: 'User not authenticated' };
     }
@@ -161,61 +208,80 @@ export const OnboardingProvider = ({ children }) => {
     try {
       setSaving(true);
 
-      const { profilePicUrl, bio, location, interests, age } = onboardingData;
+      let { profilePicUrl, bio, location, interests, age: contextAge } = onboardingData;
+      const age = ageOverride !== null ? ageOverride : contextAge;
+
+      // Normalize profilePicUrl - convert false/empty to null
+      if (!profilePicUrl || typeof profilePicUrl !== 'string') {
+        profilePicUrl = null;
+      }
+
+      // Normalize other fields
+      bio = bio && typeof bio === 'string' ? bio.trim() : null;
+      interests = Array.isArray(interests) && interests.length > 0 ? interests : null;
+
+      console.log('Saving onboarding data for user:', user.id);
+      console.log('Data to save:', { profilePicUrl, bio, location, interests, age });
+
+      // Prepare location
+      let locationValue = null;
+      if (location && location.latitude && location.longitude) {
+        locationValue = `POINT(${location.longitude} ${location.latitude})`;
+      }
 
       // Calculate profile completion percentage
       let completionPercent = 0;
       if (profilePicUrl) completionPercent += 20;
       if (bio && bio.length > 0) completionPercent += 15;
       if (location) completionPercent += 25;
-      if (interests.length >= 3) completionPercent += 20;
+      if (interests && interests.length >= 3) completionPercent += 20;
       if (age && age >= 18) completionPercent += 20;
 
-      // Prepare location for PostGIS
-      let locationValue = null;
-      if (location) {
-        locationValue = `SRID=4326;POINT(${location.longitude} ${location.latitude})`;
-      }
+      console.log('Profile completion percent:', completionPercent);
+      console.log('Starting database UPSERT...');
 
-      // Update users table (use upsert in case user record doesn't exist)
-      const userClient = supabaseAdmin || supabase;
-
-      console.log('Saving onboarding data for user:', user.id);
-      console.log('Completion percent:', completionPercent);
-
-      // Get username from user metadata if available, otherwise use email prefix
-      let username = user.user_metadata?.username || user.email?.split('@')[0] || `user_${user.id.slice(0, 8)}`;
-      console.log('Using username:', username);
-
-      const { error: updateError, data: updateData } = await userClient
+      // Use UPSERT to create or update the user record
+      // This ensures the record exists even if create-user function failed
+      const { data, error } = await supabase
         .from('users')
-        .update({
+        .upsert({
+          id: user.id,
           email: user.email,
-          username: username,
+          username: user.user_metadata?.username || `user_${user.id.slice(0, 8)}`,
           profile_pic_url: profilePicUrl,
-          bio: bio || null,
+          bio: bio,
           location: locationValue,
-          interests: interests.length > 0 ? interests : null,
+          interests: interests,
           age: age,
           profile_completion_percent: completionPercent,
+          profile_completed: completionPercent >= 100,
           updated_at: new Date().toISOString(),
+        }, {
+          onConflict: 'id'
         })
-        .eq('id', user.id);
+        .select();
 
-      console.log('Update response:', { hasError: !!updateError, dataCount: updateData?.length || 0 });
+      console.log('Database UPSERT complete, response received');
+      console.log('UPSERT error:', error);
+      console.log('UPSERT data:', data);
 
-      if (updateError) {
-        console.error('Update error:', updateError);
+      if (error) {
+        console.error('Database update error:', error.message);
+        console.error('Database error code:', error.code);
+        console.error('Database error details:', error.details);
         setSaving(false);
-        return { success: false, error: 'Failed to save profile. Please try again.' };
+        return { success: false, error: error.message };
       }
 
+      console.log('Onboarding data saved successfully:', data);
       setSaving(false);
       return { success: true, error: null, completionPercent };
+
     } catch (error) {
       console.error('Save error:', error);
+      console.error('Error message:', error?.message);
       setSaving(false);
-      return { success: false, error: 'Failed to save profile. Please try again.' };
+      return { success: false, error: error?.message || 'Failed to save profile. Please try again.' };
     }
   }, [user, onboardingData]);
 

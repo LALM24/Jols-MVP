@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(node -e:*)",
+      "Bash(npm install:*)",
+      "Bash(npm view:*)",
+      "Bash(npx eslint:*)",
+      "Bash(node -c:*)",
+      "Bash(node:*)",
+      "Bash(cat:*)",
+      "Bash(npm start --help:*)",
+      "Bash(/dev/null)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git remote add:*)",
+      "Bash(git branch:*)",
+      "Bash(git remote remove:*)",
+      "Bash(git config:*)",
+      "Bash(git remote set-url:*)",
+      "Bash(curl:*)",
+      "Bash(npx supabase:*)",
+      "Bash(supabase functions list:*)",
+      "Bash(for file in \"C:\\Users\\lucam\\jols-app\\jols-app\\src\"/screens/auth/*.js \"C:\\Users\\lucam\\jols-app\\jols-app\\src\"/screens/main/*.js \"C:\\Users\\lucam\\jols-app\\jols-app\\src\"/screens/onboarding/*.js)",
+      "Bash(do)",
+      "Bash(if grep -q \"SafeAreaView\" \"$file\")",
+      "Bash(then)",
+      "Bash(if grep -q \"from ''react-native-safe-area-context''\" \"$file\")",
+      "Bash(else)",
+      "Bash(fi)",
+      "Bash(done)",
+      "Bash(supabase --version:*)",
+      "Bash(supabase functions deploy:*)",
+      "Bash(npm ls:*)",
+      "Bash(npx --yes eslint:*)",
+      "Bash(xargs cat:*)",
+      "Bash(npm start)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

@@ -1,29 +1,51 @@
 {
   "expo": {
-    "name": "jols-app",
-    "slug": "jols-app",
+    "name": "Jols",
+    "slug": "jols",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
     "splash": {
-      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#8B5CF6"
     },
+    "assetBundlePatterns": ["**/*"],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.jols.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Jols uses your location to show you nearby parties and events.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Jols uses your location to show you nearby parties and events.",
+        "NSCameraUsageDescription": "Take photos at Jols to share with your friends.",
+        "NSPhotoLibraryUsageDescription": "Choose photos from your library to upload to Jols."
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#8B5CF6"
       },
-      "edgeToEdgeEnabled": true
+      "package": "com.jols.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow Jols to use your location to show nearby parties."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Jols needs access to your photo library to upload images."
+        }
+      ]
+    ]
   }
 }

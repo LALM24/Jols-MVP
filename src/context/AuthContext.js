@@ -8,6 +8,7 @@ export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [profileComplete, setProfileComplete] = useState(false);
+  const [ageVerified, setAgeVerified] = useState(false);
 
   // Input validation
   const validateEmail = (email) => {
@@ -56,37 +57,90 @@ export const AuthProvider = ({ children }) => {
     if (message.includes('network')) {
       return 'Network error. Please check your connection.';
     }
+    if (message.includes('email limit') || message.includes('rate limit') || message.includes('too many')) {
+      return 'Too many signup attempts. Please wait a few minutes and try again.';
+    }
 
     return error.message || 'An error occurred. Please try again.';
+  };
+
+  // Mark age as verified - user can now access the app
+  const markAgeVerified = () => {
+    setAgeVerified(true);
+  };
+
+  // Check if age has been verified (user has completed age verification screen)
+  const checkAgeVerified = async (userId) => {
+    try {
+      console.log('Checking if age verified for user:', userId);
+
+      // Use regular supabase client (user can read their own record via RLS)
+      const { data, error } = await supabase
+        .from('users')
+        .select('age')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Error checking age:', error);
+        return false;
+      }
+
+      // Handle case where user record doesn't exist
+      if (!data) {
+        console.log('User record not found for user:', userId);
+        return false;
+      }
+
+      const userAge = data.age;
+      console.log('User age:', userAge);
+      console.log('Age verified:', userAge && userAge >= 18);
+      return userAge && userAge >= 18;
+    } catch (err) {
+      console.error('Age check error:', err);
+      return false;
+    }
   };
 
   // Check if profile is complete
   const checkProfileCompletion = async (userId) => {
     try {
-      // Use supabaseAdmin if available (bypasses RLS), otherwise use regular client
-      const client = supabaseAdmin || supabase;
+      console.log('Checking profile completion for user:', userId);
 
-      const { data, error } = await client
+      // Always use supabaseAdmin to bypass RLS
+      // If supabaseAdmin is not available, user profile is incomplete
+      if (!supabaseAdmin) {
+        console.log('Admin client not available, skipping profile check');
+        return false;
+      }
+
+      const { data, error } = await supabaseAdmin
         .from('users')
         .select('profile_completion_percent')
-        .eq('id', userId);
+        .eq('id', userId)
+        .maybeSingle();
 
       if (error) {
         console.error('Error checking profile:', error);
+        console.error('Error code:', error.code);
+        console.error('Error details:', error.details);
         return false;
       }
 
       // Handle case where user record doesn't exist
-      if (!data || data.length === 0) {
+      if (!data) {
         console.log('User record not found for user:', userId);
+        console.log('User may not have started onboarding yet');
         return false;
       }
 
-      const completionPercent = data[0]?.profile_completion_percent || 0;
+      const completionPercent = data.profile_completion_percent || 0;
       console.log('Profile completion percent:', completionPercent);
+      console.log('Profile is complete:', completionPercent >= 100);
       return completionPercent >= 100;
     } catch (err) {
       console.error('Profile check error:', err);
+      console.error('Error message:', err?.message);
       return false;
     }
   };
@@ -96,11 +150,30 @@ export const AuthProvider = ({ children }) => {
     if (user) {
       try {
         // Wait a moment for database to propagate the changes
-        await new Promise(resolve => setTimeout(resolve, 500));
+        // Using a longer timeout to ensure the update is visible
+        await new Promise(resolve => setTimeout(resolve, 1000));
 
         const isProfileComplete = await checkProfileCompletion(user.id);
         setProfileComplete(isProfileComplete);
         console.log('Profile status refreshed:', isProfileComplete);
+
+        // If still not complete after initial wait, try again with longer timeout
+        if (!isProfileComplete) {
+          console.log('Profile not yet complete, waiting longer and retrying...');
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          const retryComplete = await checkProfileCompletion(user.id);
+          if (retryComplete) {
+            setProfileComplete(true);
+            console.log('Profile complete on retry');
+          } else {
+            // Final retry with even longer wait
+            console.log('Still not complete, final retry...');
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            const finalRetry = await checkProfileCompletion(user.id);
+            setProfileComplete(finalRetry);
+            console.log('Final retry result:', finalRetry);
+          }
+        }
       } catch (error) {
         console.error('Error refreshing profile status:', error);
       }
@@ -139,74 +212,85 @@ export const AuthProvider = ({ children }) => {
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email,
         password,
+        options: {
+          emailRedirectTo: `${process.env.EXPO_PUBLIC_APP_URL}/auth/callback`,
+        },
       });
-      console.log('Auth signup response:', { hasData: !!signUpData, hasError: !!signUpError });
+      console.log('Auth signup response:', { hasData: !!signUpData, hasError: !!signUpError, userId: signUpData?.user?.id });
 
       if (signUpError) {
-        return { data: null, error: { message: mapErrorMessage(signUpError) } };
+        // Allow signup to proceed if error is just about email limit/rate limit
+        // The user still gets created in auth, just without the confirmation email
+        const errorMsg = signUpError.message?.toLowerCase() || '';
+        if (errorMsg.includes('email limit') || errorMsg.includes('rate limit') || errorMsg.includes('too many')) {
+          console.warn('Email limit hit but user created in auth system:', signUpData?.user?.id);
+          // Continue with signup even though confirmation email couldn't be sent
+          // Check if user exists in signUpData
+          if (!signUpData?.user) {
+            console.error('Email limit error but no user created');
+            return { data: null, error: { message: 'Signup failed: Email limit reached and user could not be created' } };
+          }
+        } else {
+          return { data: null, error: { message: mapErrorMessage(signUpError) } };
+        }
+      }
+
+      // Check if we have a user at all
+      if (!signUpData || !signUpData.user) {
+        console.error('Signup failed: No user data returned', { signUpData });
+        return { data: null, error: { message: 'Signup failed: Could not create user account' } };
       }
 
       // IMPORTANT: Set the session BEFORE inserting into the users table
       // This ensures auth.uid() is available for RLS policies
       if (signUpData.session) {
+        console.log('Setting session before user insert...');
         const { error: setSessionError } = await supabase.auth.setSession(signUpData.session);
         if (setSessionError) {
           console.error('Error setting session:', setSessionError);
+        } else {
+          console.log('Session set successfully');
         }
 
         // Wait a moment for session to propagate
         await new Promise(resolve => setTimeout(resolve, 500));
+        console.log('Session propagation wait complete');
+      } else {
+        console.warn('No session in signUpData');
       }
 
-      // Create user record using service role (bypasses RLS for server-side operations)
-      // This is the standard pattern for post-signup user creation
-      const userClient = supabaseAdmin || supabase;
-      const isUsingAdmin = !!supabaseAdmin;
-      console.log('Creating user record with client:', isUsingAdmin ? 'supabaseAdmin' : 'supabase (may hit RLS)');
-      console.log('Service role key available:', !!process.env.SUPABASE_SERVICE_ROLE_KEY);
+      // Create user record directly via client with INSERT
+      // Use INSERT instead of UPSERT to ensure the row is created
+      console.log('Creating user record in database:', signUpData.user.id);
 
-      // Try to upsert the user record (create if doesn't exist, update if does)
-      const { error: createUserError, data: createUserData } = await supabase
-        .from('users')
-        .upsert(
-          {
-            id: signUpData.user.id, // Must match auth user ID
+      try {
+        const { data: userData, error: userError } = await supabase
+          .from('users')
+          .insert({
+            id: signUpData.user.id,
             email,
             username,
             profile_completion_percent: 0,
             created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' }
-        )
-        .select();
+          })
+          .select();
 
-      console.log('Create user upsert response:', { hasError: !!createUserError, dataRows: createUserData?.length || 0 });
-
-      if (createUserError) {
-        console.error('Error creating user record:', createUserError);
-        console.error('Error code:', createUserError.code);
-        console.error('Error message:', createUserError.message);
-
-        // Handle RLS policy errors specifically
-        if (createUserError.code === '42501' || createUserError.message?.includes('row-level security')) {
-          return {
-            data: null,
-            error: {
-              message: 'RLS policy error: Make sure all 4 RLS policies are correctly applied to the users table',
-              code: 'RLS_POLICY_ERROR'
-            }
-          };
+        if (userError) {
+          console.error('Error creating user record:', userError);
+          console.error('Error message:', userError.message);
+          console.error('Error code:', userError.code);
+          console.error('Error details:', userError.details);
+          console.error('Error status:', userError.status);
+          console.error('Full error object:', JSON.stringify(userError, null, 2));
+          console.log('Will retry during onboarding save');
+        } else {
+          console.log('User record created successfully:', userData);
+          console.log('Created user ID:', userData?.[0]?.id);
         }
-
-        return { data: null, error: { message: 'Failed to create user profile' } };
+      } catch (createUserError) {
+        console.error('Error creating user record:', createUserError);
+        console.log('Will retry during onboarding save');
       }
-
-      console.log('User record created/updated successfully for user:', signUpData.user.id);
-
-      // Verify the record was actually created by checking the response data
-      const recordCreated = createUserData && createUserData.length > 0;
-      console.log('Verification - user record upserted successfully:', recordCreated);
 
       console.log('Setting user state...');
       setUser(signUpData.user);
@@ -406,9 +490,11 @@ export const AuthProvider = ({ children }) => {
       }
 
       if (data.session) {
+        const isAgeVerified = await checkAgeVerified(data.session.user.id);
         const isProfileComplete = await checkProfileCompletion(data.session.user.id);
         setUser(data.session.user);
         setSession(data.session);
+        setAgeVerified(isAgeVerified);
         setProfileComplete(isProfileComplete);
         console.log('Session restored:', data.session.user.id);
       }
@@ -424,25 +510,33 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     checkSession();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(
+    const subscription = supabase.auth.onAuthStateChange(
       async (event, session) => {
         console.log('Auth state changed:', event);
 
         if (session) {
+          const isAgeVerified = await checkAgeVerified(session.user.id);
           const isProfileComplete = await checkProfileCompletion(session.user.id);
           setUser(session.user);
           setSession(session);
+          setAgeVerified(isAgeVerified);
           setProfileComplete(isProfileComplete);
         } else {
           setUser(null);
           setSession(null);
+          setAgeVerified(false);
           setProfileComplete(false);
         }
       }
     );
 
     return () => {
-      authListener?.unsubscribe();
+      // Handle different Supabase SDK versions
+      if (subscription?.data?.subscription) {
+        subscription.data.subscription.unsubscribe();
+      } else if (subscription?.unsubscribe) {
+        subscription.unsubscribe();
+      }
     };
   }, []);
 
@@ -451,6 +545,7 @@ export const AuthProvider = ({ children }) => {
     session,
     loading,
     profileComplete,
+    ageVerified,
     signUp,
     signIn,
     signInWithGoogle,
@@ -459,6 +554,7 @@ export const AuthProvider = ({ children }) => {
     verifyPhoneOTP,
     signOut,
     refreshProfileStatus,
+    markAgeVerified,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
